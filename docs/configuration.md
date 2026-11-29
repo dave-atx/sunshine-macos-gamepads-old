@@ -425,6 +425,57 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     </tr>
 </table>
 
+### ojd_gamepads
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Publish virtual gamepads through [OpenJoystickDriver](https://github.com/xsyetopz/OpenJoystickDriver)'s
+            local endpoint instead of libvirtualhid's licensed broker. Turn the endpoint on with `ojd access enable`,
+            then let Sunshine use it: `ojd access grant /path/to/Sunshine.app --scope control` for a signed build, or a
+            token in `ojd_token`. If a gamepad doesn't start, Sunshine falls back to libvirtualhid.
+            @note{Applies to macOS only.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            disabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            ojd_gamepads = enabled
+            @endcode</td>
+    </tr>
+</table>
+
+### ojd_token
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Token for OpenJoystickDriver's endpoint, for builds that can't be granted by their signature (ad-hoc
+            signed). Create it with `ojd access grant --token sunshine --scope control`. It's a secret and is never
+            logged.
+            @note{Applies only when `ojd_gamepads` is enabled on macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}@endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            ojd_token = ojd_0123456789abcdef
+            @endcode</td>
+    </tr>
+</table>
+
 ### ojd_rumble
 
 <table>
@@ -434,7 +485,7 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             Forward rumble from OpenJoystickDriver virtual gamepads to the Moonlight client. Each pad's
             rumble goes only to the client that owns it. When a game's rumble carries a duration, the
             motors are stopped once it runs out, as a physical controller would.
-            @note{Applies only to the OpenJoystickDriver backend on macOS (`ojd_socket_path` and `ojd_token` set).}
+            @note{Applies only when `ojd_gamepads` is enabled on macOS.}
         </td>
     </tr>
     <tr>
@@ -1194,6 +1245,7 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             @endcode</td>
     </tr>
 </table>
+
 ### dd_configuration_option
 
 <table>

@@ -18,6 +18,9 @@
       "controller": "enabled",
       "gamepad_driver": "",
       "gamepad": "auto",
+      "ojd_gamepads": "disabled",
+      "ojd_token": "",
+      "ojd_rumble": "disabled",
       "ds4_back_as_touchpad_click": "enabled",
       "motion_as_ds4": "enabled",
       "touchpad_as_ds4": "enabled",
@@ -106,6 +109,7 @@
       "mpeg2_mode": 0,
       "h263p_mode": 0,
       "capture": "",
+      "capture_apps": "[]",
       "fp16_sdr_gamma_encoded": "disabled",
       "encoder": ""
     }

@@ -1,9 +1,0 @@
-# Build output
-build/
-cmake-build-*/
-
-# Editor and OS noise
-.DS_Store
-*.swp
-.idea/
-.vscode/

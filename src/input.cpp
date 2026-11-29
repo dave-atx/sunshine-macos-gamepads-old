@@ -37,7 +37,7 @@ extern "C" {
 #include "platform/virtualhid_input.h"
 
 #if defined(__APPLE__)
-  #include "nexus/ojd/sunshine_bridge.hpp"
+  #include "platform/macos/ojd_gamepad.h"
 #endif
 #include "thread_pool.h"
 #include "utility.h"
@@ -2485,13 +2485,8 @@ namespace input {
    */
   bool probe_gamepads() {
 #if defined(__APPLE__)
-    // The OJD backend is not represented in libvirtualhid's gamepad list, so
-    // without this check a working OJD configuration would still log "No
-    // gamepad input is available". Both options are required, matching the
-    // configure() call in alloc_gamepad().
-    auto &bridge = nexus::ojd::sunshine::global_bridge();
-    bridge.configure(config::input.ojd_socket_path, config::input.ojd_token, "sunshine");
-    if (bridge.availability() == nexus::ojd::sunshine::Availability::ready) {
+    // OpenJoystickDriver gamepads aren't in libvirtualhid's list.
+    if (platf::ojd::available()) {
       return false;
     }
 #endif

@@ -854,8 +854,8 @@ namespace config {
 
     "auto",  // Default gamepad profile.
     {},  // Windows requests a backend choice; macOS defaults to Virtual HID Broker.
-    {},  // ojd_socket_path: empty disables the OpenJoystickDriver backend.
-    {},  // ojd_token: empty disables the OpenJoystickDriver backend.
+    false,  // ojd_gamepads: macOS gamepads use libvirtualhid unless enabled.
+    {},  // ojd_token: empty relies on a signature grant for Sunshine.
     false,  // ojd_rumble: rumble from OpenJoystickDriver pads stays off unless enabled.
     true,  // back as touchpad click enabled for PlayStation-style gamepads
     true,  // client gamepads with motion events use PlayStation-style emulation
@@ -1918,7 +1918,7 @@ namespace config {
     // Leaving either empty keeps the OJD backend disabled, so an unconfigured
     // install behaves exactly as before. An invalid token is reported with its
     // specific error at session start rather than silently falling back.
-    string_f(vars, "ojd_socket_path", input.ojd_socket_path);
+    bool_f(vars, "ojd_gamepads", input.ojd_gamepads);
     string_f(vars, "ojd_token", input.ojd_token);
     bool_f(vars, "ojd_rumble", input.ojd_rumble);
 #ifdef _WIN32

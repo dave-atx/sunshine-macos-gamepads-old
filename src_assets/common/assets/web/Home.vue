@@ -194,9 +194,7 @@
         this.platform = config.platform;
         this.controllerEnabled = config.controller !== "disabled";
         this.gamepadDriver = config.gamepad_driver || '';
-        // The OJD backend is enabled purely by config, so the home page can tell
-        // whether gamepads work without asking the platform layer.
-        this.ojdConfigured = Boolean(config.ojd_socket_path && config.ojd_token);
+        this.ojdConfigured = config.ojd_gamepads === "enabled";
         this.version = new SunshineVersion(null, config.version);
         try {
           const response = await fetch('./api/permissions');
