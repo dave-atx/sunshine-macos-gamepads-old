@@ -547,6 +547,13 @@ namespace platf {
         display->display_id = display_id;
         display->display_power_guard = std::move(display_power_guard);
         display->sc_capture = [[SCCapture alloc] initWithDisplay:display_id frameRate:config.framerate];
+        if (display->sc_capture && !config::video.capture_apps.empty()) {
+          NSMutableArray<NSString *> *names = [NSMutableArray array];
+          for (const auto &name : config::video.capture_apps) {
+            [names addObject:[NSString stringWithUTF8String:name.c_str()]];
+          }
+          display->sc_capture.captureApplicationNames = names;
+        }
 
         if (display->sc_capture) {
           display->width = display->sc_capture.frameWidth;

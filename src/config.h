@@ -147,6 +147,7 @@ namespace config {
     std::string encoder;  ///< Encoder backend name selected by configuration.
     std::string adapter_name;  ///< Display adapter name selected in configuration.
     std::string output_name;  ///< Display output name selected in configuration.
+    std::vector<std::string> capture_apps;  ///< macOS: capture only windows of these applications (name or bundle id); empty = whole display.
 
     /**
      * @brief Display-device integration settings.
@@ -309,6 +310,7 @@ namespace config {
     std::string gamepad_driver;  ///< Virtual gamepad backend policy on Windows and macOS.
     std::string ojd_socket_path;  ///< OpenJoystickDriver endpoint socket path; empty disables the OJD backend.
     std::string ojd_token;  ///< OpenJoystickDriver endpoint token with the control scope.
+    bool ojd_rumble;  ///< Forward rumble from OpenJoystickDriver pads to the Moonlight client.
     bool ds4_back_as_touchpad_click;  ///< Map Back/Select to touchpad click for PlayStation-style gamepads.
     bool motion_as_ds4;  ///< Prefer PlayStation-style emulation for client gamepads with motion controls.
     bool touchpad_as_ds4;  ///< Prefer PlayStation-style emulation for client gamepads with touchpad input.

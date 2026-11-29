@@ -39,6 +39,72 @@ static SCShareableContent *copyShareableContent(void) {
   return shareableContent;
 }
 
+/**
+ * @brief The windows macOS draws its privacy indicator in (the purple screen/audio-recording dot,
+ *        titled "StatusIndicator", owned by WindowServer), so the stream doesn't show it.
+ * @param content Shareable content to search, or nil.
+ * @return Autoreleased array of windows to exclude; empty when there are none.
+ */
+static NSArray<SCWindow *> *privacyIndicatorWindows(SCShareableContent *content) {
+  NSMutableArray<SCWindow *> *windows = [NSMutableArray array];
+  for (SCWindow *window in content.windows) {
+    if ([window.title isEqualToString:@"StatusIndicator"] && window.owningApplication.bundleIdentifier.length == 0) {
+      [windows addObject:window];
+    }
+  }
+  return windows;
+}
+
+static BOOL applicationMatches(SCRunningApplication *app, NSArray<NSString *> *names) {
+  for (NSString *name in names) {
+    if ([app.applicationName caseInsensitiveCompare:name] == NSOrderedSame ||
+        (app.bundleIdentifier.length > 0 && [app.bundleIdentifier caseInsensitiveCompare:name] == NSOrderedSame)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+/**
+ * @brief Build the content filter for a display.
+ *
+ * With no application names, the whole display minus the privacy indicator. Otherwise only windows of
+ * the matching applications (the indicator belongs to WindowServer, so it is left out as well).
+ *
+ * @param display Display to capture.
+ * @param content Fresh shareable content.
+ * @param names Application names or bundle ids to include; nil or empty for the whole display.
+ * @param signature Out: a description of what the filter selects, to detect changes. May be NULL.
+ * @return Autoreleased filter.
+ */
+static SCContentFilter *makeContentFilter(SCDisplay *display, SCShareableContent *content, NSArray<NSString *> *names, NSString **signature) {
+  if (names.count == 0) {
+    NSArray<SCWindow *> *excluded = privacyIndicatorWindows(content);
+    if (signature) {
+      NSMutableArray<NSString *> *ids = [NSMutableArray array];
+      for (SCWindow *window in excluded) {
+        [ids addObject:[NSString stringWithFormat:@"%u", window.windowID]];
+      }
+      *signature = [@"exclude:" stringByAppendingString:[ids componentsJoinedByString:@","]];
+    }
+    return [[[SCContentFilter alloc] initWithDisplay:display excludingWindows:excluded] autorelease];
+  }
+
+  NSMutableArray<SCRunningApplication *> *apps = [NSMutableArray array];
+  NSMutableArray<NSNumber *> *pids = [NSMutableArray array];
+  for (SCRunningApplication *app in content.applications) {
+    if (applicationMatches(app, names)) {
+      [apps addObject:app];
+      [pids addObject:@(app.processID)];
+    }
+  }
+  if (signature) {
+    [pids sortUsingSelector:@selector(compare:)];
+    *signature = [@"include:" stringByAppendingString:[pids componentsJoinedByString:@","]];
+  }
+  return [[[SCContentFilter alloc] initWithDisplay:display includingApplications:apps exceptingWindows:@[]] autorelease];
+}
+
 static BOOL isUsableImageSampleBuffer(CMSampleBufferRef sampleBuffer) {
   return sampleBuffer && CMSampleBufferIsValid(sampleBuffer) && CMSampleBufferGetImageBuffer(sampleBuffer);
 }
@@ -118,6 +184,7 @@ API_AVAILABLE(macos(14.0))
 - (void)dealloc {
   [self stopCapture];
   self.shareableContent = nil;
+  self.captureApplicationNames = nil;
 
   [super dealloc];
 }
@@ -296,9 +363,16 @@ API_AVAILABLE(macos(14.0))
       return nil;
     }
 
-    SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
-    self.contentFilter = filter;
-    [filter release];
+    // Fresh content so indicator windows and apps started since the last lookup are current.
+    SCShareableContent *content = copyShareableContent();
+    NSString *signature = nil;
+    self.contentFilter = makeContentFilter(display, content, self.captureApplicationNames, &signature);
+    self.filterSignature = signature;
+    [content release];
+    if (self.captureApplicationNames.count > 0) {
+      BOOST_LOG(info) << "SCCapture showing only windows of: "sv << [self.captureApplicationNames componentsJoinedByString:@", "].UTF8String
+                      << " ("sv << signature.UTF8String << ')';
+    }
 
     SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
     config.width = self.frameWidth;
@@ -350,7 +424,51 @@ API_AVAILABLE(macos(14.0))
 
   BOOST_LOG(info) << "SCCapture stream configured: "sv << self.frameWidth << 'x' << self.frameHeight << " @ "sv << self.frameRate << " fps"sv;
 
+  // Starting the capture is what makes macOS show its recording indicator, so its windows may only
+  // exist now; and with captureApplicationNames, the apps usually start after the stream. Rebuild the
+  // filter every 2 s and apply it when it selects something different.
+  [self scheduleFilterRefreshForStream:stream];
+
   return capture_signal;
+}
+
+- (void)scheduleFilterRefreshForStream:(SCStream *)stream {
+  CGDirectDisplayID displayID = self.displayID;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    SCStream *current = nil;
+    @synchronized(self) {
+      if (self.stopping || self.stream != stream) {
+        return;
+      }
+      current = [self.stream retain];
+    }
+    SCShareableContent *content = copyShareableContent();
+    SCDisplay *display = nil;
+    for (SCDisplay *candidate in content.displays) {
+      if (candidate.displayID == displayID) {
+        display = candidate;
+        break;
+      }
+    }
+    if (display) {
+      NSString *signature = nil;
+      SCContentFilter *filter = makeContentFilter(display, content, self.captureApplicationNames, &signature);
+      if (![signature isEqualToString:self.filterSignature]) {
+        self.filterSignature = signature;
+        std::string description {signature.UTF8String};
+        [current updateContentFilter:filter completionHandler:^(NSError *update_error) {
+          if (update_error) {
+            BOOST_LOG(warning) << "SCCapture could not update the content filter ("sv << description << "): "sv << error_description(update_error);
+          } else {
+            BOOST_LOG(info) << "SCCapture content filter updated: "sv << description;
+          }
+        }];
+      }
+    }
+    [content release];
+    [current release];
+    [self scheduleFilterRefreshForStream:stream];
+  });
 }
 
 - (CMSampleBufferRef)copyLatestSampleBuffer {
@@ -402,6 +520,7 @@ API_AVAILABLE(macos(14.0))
     stream = [self.stream retain];
     self.stream = nil;
     self.contentFilter = nil;
+    self.filterSignature = nil;
     self.streamConfiguration = nil;
 
     [self clearLatestSampleBuffer];

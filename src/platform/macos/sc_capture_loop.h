@@ -7,6 +7,7 @@
 // standard includes
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 
 // platform includes
@@ -31,9 +32,13 @@ namespace platf::sckit {
     void note_stream_start_failure();
 
     /**
-     * @brief Check whether an SCStream previously failed to start in this process.
+     * @brief Check whether an SCStream failed to start recently.
      *
-     * @return `true` once a stream start failure was recorded.
+     * A failure expires after `failure_backoff`: transient causes (the session locking, a display
+     * being hot-plugged) would otherwise disable ScreenCaptureKit until Sunshine restarts, and the
+     * AVFoundation fallback can't capture those cases either.
+     *
+     * @return `true` while a recorded stream start failure is younger than `failure_backoff`.
      */
     [[nodiscard]] bool stream_start_failed() const;
 
@@ -45,8 +50,11 @@ namespace platf::sckit {
      */
     [[nodiscard]] bool prefer_sckit(bool sckit_available) const;
 
+    static constexpr std::chrono::seconds failure_backoff {30};  ///< How long a start failure disables SCK.
+
   private:
-    std::atomic<bool> _stream_start_failed {false};  ///< Set once an SCStream fails to start.
+    /// steady_clock time of the last stream start failure, in nanoseconds since epoch; 0 when none.
+    std::atomic<std::int64_t> _last_failure_ns {0};
   };
 
   /**

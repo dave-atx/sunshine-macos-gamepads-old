@@ -52,8 +52,19 @@ API_AVAILABLE(macos(14.0))
 @property (nonatomic, assign) int frameHeight;
 
 /**
+ * @brief When non-empty, capture only windows of applications whose name or bundle id is in this list
+ *        (case-insensitive) instead of the whole display. The desktop, Dock, notifications, the lock
+ *        screen and other apps' windows are then left out. Checked again every 2 s, so apps started
+ *        after the stream are picked up.
+ */
+@property (nonatomic, copy) NSArray<NSString *> *captureApplicationNames;
+/**
  * @brief Content filter selecting the captured display.
  */
+/**
+ * @brief Description of what the current content filter selects, to skip no-op filter updates.
+ */
+@property (nonatomic, copy) NSString *filterSignature;
 @property (nonatomic, strong) SCContentFilter *contentFilter;
 /**
  * @brief Stream configuration used for the capture stream.
