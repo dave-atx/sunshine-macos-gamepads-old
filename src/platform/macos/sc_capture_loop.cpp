@@ -3,8 +3,6 @@
  * @brief Definitions for the ScreenCaptureKit capture loop and backend fallback policy on macOS.
  */
 // standard includes
-#include <algorithm>
-#include <chrono>
 #include <memory>
 #include <utility>
 
@@ -14,21 +12,15 @@
 
 namespace platf::sckit {
   void backend_policy_t::note_stream_start_failure() {
-    const auto now {std::chrono::steady_clock::now().time_since_epoch()};
-    _last_failure_ns = std::max<std::int64_t>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
+    _stream_start_failed = true;
   }
 
   bool backend_policy_t::stream_start_failed() const {
-    const auto last {_last_failure_ns.load()};
-    if (last == 0) {
-      return false;
-    }
-    const auto now {std::chrono::steady_clock::now().time_since_epoch()};
-    return std::chrono::nanoseconds {std::chrono::duration_cast<std::chrono::nanoseconds>(now).count() - last} < failure_backoff;
+    return _stream_start_failed;
   }
 
   bool backend_policy_t::prefer_sckit(bool sckit_available) const {
-    return sckit_available && !stream_start_failed();
+    return sckit_available && !_stream_start_failed;
   }
 
   backend_policy_t &backend_policy() {
