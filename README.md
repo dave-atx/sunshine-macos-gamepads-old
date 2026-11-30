@@ -227,7 +227,8 @@ tied to OJD's team. Going through OJD's endpoint leaves `csrutil status` at `ena
   endpoint.
 - [moonlight-stream](https://github.com/moonlight-stream): the client and its protocol.
 
-Upstream's README is kept as [README.upstream.md](README.upstream.md).
+Upstream's README is kept as [README.upstream.md](README.upstream.md), and the fork's changes are in
+[CHANGELOG.fork.md](CHANGELOG.fork.md).
 
 ## License
 
