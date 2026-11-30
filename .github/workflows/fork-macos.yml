@@ -1,0 +1,108 @@
+---
+# Build and test this fork on macOS. Upstream's workflows (ci.yml and friends) stay untouched so upstream merges
+# stay clean; they only trigger on `master` and need LizardByte's secrets, so they never run here.
+# Not named "CI": publish-artifacts.yml and publish-screenshots.yml follow runs of a workflow with that name.
+name: macOS build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: '3.14'
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          submodules: recursive
+
+      # Stable display ids on Apple silicon (LizardByte/libdisplaydevice#332), until it's merged and pinned upstream.
+      - name: Checkout libdisplaydevice with the stable display id fix
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: dave-atx/libdisplaydevice
+          ref: 58d1e8be371fa9b15cf774740a0973a945da6783
+          path: libdisplaydevice
+          submodules: recursive
+
+      - name: Install dependencies
+        timeout-minutes: 5
+        run: |
+          brew install --force \
+            boost \
+            cmake \
+            node \
+            pkgconf \
+            icu4c@78 \
+            miniupnpc \
+            ninja \
+            openssl@4 \
+            opus
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Sync Python tools
+        run: uv sync --locked --python "${PYTHON_VERSION}" --no-python-downloads --no-install-project
+
+      # The tray needs Qt and isn't used on macOS here, so it's off, as in the local build.
+      - name: Configure
+        run: |
+          icu4c_root="$(brew --prefix icu4c@78)"
+          export CPPFLAGS="${CPPFLAGS:+${CPPFLAGS} }-I${icu4c_root}/include"
+          export LDFLAGS="${LDFLAGS:+${LDFLAGS} }-L${icu4c_root}/lib"
+          export LIBRARY_PATH="${icu4c_root}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}"
+          cmake -S . -B build -G Ninja \
+            -DBUILD_DOCS=OFF \
+            -DBUILD_TESTS=ON \
+            -DBUILD_WERROR=ON \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCPM_libdisplaydevice_SOURCE="${GITHUB_WORKSPACE}/libdisplaydevice" \
+            -DICU_ROOT="${icu4c_root}" \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@4)" \
+            -DOpus_ROOT_DIR="$(brew --prefix opus)" \
+            -DSUNSHINE_ENABLE_TRAY=OFF
+
+      - name: Build
+        run: |
+          echo "::add-matcher::.github/matchers/gcc.json"
+          cmake --build build
+          echo "::remove-matcher owner=gcc::"
+
+      # Audio tests need a microphone grant, which a hosted runner doesn't have.
+      - name: Test
+        working-directory: build/tests
+        run: ./test_sunshine --gtest_color=yes --gtest_filter='-*AudioTest*' --gtest_output=xml:test_results.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: test-results
+          path: build/tests/test_results.xml
+          if-no-files-found: ignore
