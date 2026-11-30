@@ -116,15 +116,32 @@ Either use the Web UI at `https://localhost:47990` → **Configuration → Input
 
 ```ini
 controller = enabled
-gamepad_driver = virtualhid
-ojd_socket_path = /var/folders/.../com.openjoystickdriver.endpoint.sock
+ojd_gamepads = enabled
 ojd_token = ojd_...
+ojd_rumble = enabled
 ```
 
-Both values are required. Leave either empty and the backend stays completely inert, so Sunshine behaves exactly as
-upstream. Restart Sunshine afterwards.
+`ojd_gamepads` turns the bridge on; the endpoint socket is found in the per-user temporary folder. `ojd_token` is the
+token from step 2; leave it empty when OJD grants Sunshine by its code signature (`ojd access grant`) instead. With
+`ojd_gamepads` off, gamepads behave exactly as upstream. Restart Sunshine afterwards.
 
-### 4. Pair and play
+### 4. Grant Sunshine's permissions
+
+macOS keys each grant to the app's bundle identifier (`org.marquard.sunshine-gamepads`) and signature, so a build
+with another identifier or signing certificate needs them all again. In System Settings → Privacy & Security:
+
+| Permission | What it's for | When macOS asks |
+|---|---|---|
+| Screen & System Audio Recording | Video, and system audio when no `audio_sink` is set | At Sunshine's start; restart Sunshine after granting |
+| Device Control and Data Access (macOS 27; Accessibility before) | Moonlight's mouse and keyboard | At start; if Sunshine isn't listed, add the app with + |
+| Local Network | Client discovery and connections (macOS 15 and later) | First stream |
+| Microphone | Audio capture from an `audio_sink` device | First stream, only with `audio_sink` set |
+| Automation (per app) | Only for app commands that script other apps with `osascript`, e.g. System Events | The first time each command runs |
+
+Gamepads need no grant in Sunshine; OJD's token or signature grant covers them. Do the first stream at the Mac: the
+prompts appear on its screen, not in the stream.
+
+### 5. Pair and play
 
 Pair your Moonlight client, launch an app, use a controller. That's it.
 
