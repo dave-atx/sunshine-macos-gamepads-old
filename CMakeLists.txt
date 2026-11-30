@@ -55,7 +55,7 @@ set(PROJECT_FQDN "dev.lizardbyte.app.Sunshine")
 # an installed upstream Sunshine and a rebuild no longer collides with its own
 # earlier grant. Only macOS is affected; Linux packaging keeps PROJECT_FQDN.
 if(APPLE)
-    set(SUNSHINE_MACOS_BUNDLE_ID "dev.srikanthamsa.sunshine-gamepads" CACHE STRING
+    set(SUNSHINE_MACOS_BUNDLE_ID "org.marquard.sunshine-gamepads" CACHE STRING
         "Bundle identifier for the macOS app; must differ from upstream")
 endif()
 
