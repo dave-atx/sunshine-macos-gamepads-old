@@ -211,7 +211,7 @@ Two things make this worse, both fixed in this fork:
 
 - The bundle identifier used to be `dev.lizardbyte.app.Sunshine` — **the same as upstream**. A grant made for an
   installed upstream Sunshine, or for an earlier build, was reused against a binary that never matched it. This fork
-  now uses `dev.srikanthamsa.sunshine-gamepads`, so it owns a separate privacy record.
+  now uses `org.marquard.sunshine-gamepads`, so it owns a separate privacy record.
 - A stable signing identity was never applied.
 
 **Fix it by signing with any real certificate.** A free Apple Development certificate is enough — no paid account, no
@@ -229,7 +229,7 @@ cmake -S . -B build -G Ninja \
 ```
 
 With a certificate the designated requirement becomes
-`identifier "dev.srikanthamsa.sunshine-gamepads" and anchor apple generic and certificate leaf[...]` — stable across
+`identifier "org.marquard.sunshine-gamepads" and anchor apple generic and certificate leaf[...]` — stable across
 rebuilds, so the grant sticks. Verify with:
 
 ```sh
