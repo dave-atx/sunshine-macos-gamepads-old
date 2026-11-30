@@ -431,10 +431,11 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     <tr>
         <td>Description</td>
         <td colspan="2">
-            Publish virtual gamepads through [OpenJoystickDriver](https://github.com/xsyetopz/OpenJoystickDriver)'s
-            local endpoint instead of libvirtualhid's licensed broker. Turn the endpoint on with `ojd access enable`,
-            then let Sunshine use it: `ojd access grant /path/to/Sunshine.app --scope control` for a signed build, or a
-            token in `ojd_token`. If a gamepad doesn't start, Sunshine falls back to libvirtualhid.
+            Publish virtual gamepads through
+            [OpenJoystickDriver](https://github.com/OpenJoystickDriver/OpenJoystickDriver)'s local endpoint instead of
+            libvirtualhid's licensed broker. Turn the endpoint on with `ojd access enable`, then let Sunshine use it:
+            `ojd access grant /path/to/Sunshine.app --scope control` for a signed build, or a token in `ojd_token`. If a
+            gamepad doesn't start, Sunshine falls back to libvirtualhid.
             @note{Applies to macOS only.}
         </td>
     </tr>

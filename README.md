@@ -24,8 +24,8 @@ Apple grants to a team only after it applies and is approved. Upstream Sunshine 
 macOS: the paid [Virtual HID Broker](https://github.com/LizardByte/libvirtualhid), which holds that entitlement, or
 nothing. If you'd rather pay for the broker, use stock Sunshine; it's the simpler route.
 
-[OpenJoystickDriver](https://github.com/xsyetopz/OpenJoystickDriver) (OJD) is a separately signed, notarized app
-that also holds the entitlement and offers a documented local endpoint: JSON lines over a Unix socket. This fork
+[OpenJoystickDriver](https://github.com/OpenJoystickDriver/OpenJoystickDriver) (OJD) is a separately signed, notarized
+app that also holds the entitlement and offers a documented local endpoint: JSON lines over a Unix socket. This fork
 drives that endpoint, so Sunshine never creates a HID device itself.
 
 ```
@@ -49,7 +49,7 @@ Requires macOS 14.2 or later and a Moonlight client.
 
 ### 1. Install OpenJoystickDriver
 
-Download the DMG from OJD's [releases](https://github.com/xsyetopz/OpenJoystickDriver/releases), drag
+Download the DMG from OJD's [releases](https://github.com/OpenJoystickDriver/OpenJoystickDriver/releases), drag
 **OpenJoystickDriver.app** into Applications and open it. It asks for Input Monitoring and Accessibility (Device
 Control and Data Access on macOS 27), and for its driver extension to be allowed in System Settings > General > Login
 Items & Extensions > Driver Extensions.
@@ -223,8 +223,8 @@ tied to OJD's team. Going through OJD's endpoint leaves `csrutil status` at `ena
 - [srikanthamsa/sunshine-macos-gamepads](https://github.com/srikanthamsa/sunshine-macos-gamepads): the original
   fork this one builds on.
 - [SunshineStream/Sunshine](https://github.com/SunshineStream/Sunshine): the host itself.
-- [xsyetopz/OpenJoystickDriver](https://github.com/xsyetopz/OpenJoystickDriver): the virtual gamepad driver and its
-  endpoint.
+- [OpenJoystickDriver/OpenJoystickDriver](https://github.com/OpenJoystickDriver/OpenJoystickDriver): the virtual
+  gamepad driver and its endpoint.
 - [moonlight-stream](https://github.com/moonlight-stream): the client and its protocol.
 
 Upstream's README is kept as [README.upstream.md](README.upstream.md), and the fork's changes are in
@@ -235,8 +235,8 @@ Upstream's README is kept as [README.upstream.md](README.upstream.md), and the f
 GPL-3.0-or-later, the same as Sunshine.
 
 OpenJoystickDriver has its own license,
-[PolyForm Noncommercial 1.0.0](https://github.com/xsyetopz/OpenJoystickDriver/blob/main/LICENSE). This fork talks to
-it over its local endpoint and doesn't include any of its code. Noncommercial use is covered; commercial use needs a
-license from OJD's author.
+[PolyForm Noncommercial 1.0.0](https://github.com/OpenJoystickDriver/OpenJoystickDriver/blob/main/LICENSE). This fork
+talks to it over its local endpoint and doesn't include any of its code. Noncommercial use is covered; commercial use
+needs a license from OJD's author.
 
 This fork isn't affiliated with or endorsed by the Sunshine project.
