@@ -74,8 +74,8 @@ namespace platf::ojd {
       return value < 0 ? value / 32768.0 : value / 32767.0;
     }
 
-    json envelope(std::string_view kind) {
-      return {{"apiVersion", api_version}, {"kind", kind}};
+    json envelope(std::string_view kind, std::string_view version) {
+      return {{"apiVersion", version}, {"kind", kind}};
     }
 
     bool write_all(int fd, std::string_view data) {
@@ -193,7 +193,7 @@ namespace platf::ojd {
     }
   }  // namespace
 
-  std::string frame_line(const gamepad_state_t &state) {
+  std::string frame_line(const gamepad_state_t &state, std::string_view version) {
     const auto pressed = [&state](const auto &names) {
       auto list = json::array();
       for (const auto &[bit, name] : names) {
@@ -204,7 +204,7 @@ namespace platf::ojd {
       return list;
     };
 
-    auto frame = envelope("Frame");
+    auto frame = envelope("Frame", version);
     frame["buttons"] = pressed(button_names);
     frame["dpad"] = pressed(dpad_names);
     // Moonlight sticks point Y up; OJD's run from -1 to 1 with Y down.
@@ -370,7 +370,16 @@ namespace platf::ojd {
     if (!challenge || !challenge->contains("nonce") || !(*challenge)["nonce"].is_string()) {
       return refused("no Challenge from the endpoint");
     }
-    auto hello = envelope("Hello");
+    // Speak the endpoint's version: it refuses any other (E1009), and its bumps rarely touch these messages. If one
+    // does, the endpoint answers with a Status line, which is logged.
+    std::string version {api_version};
+    if (const auto offered = challenge->value("apiVersion", ""s); offered.starts_with("openjoystickdriver/")) {
+      if (offered != api_version && first) {
+        BOOST_LOG(info) << "OpenJoystickDriver speaks "sv << offered << "; this client was written for "sv << api_version;
+      }
+      version = offered;
+    }
+    auto hello = envelope("Hello", version);
     hello["scopes"] = {"Control"};
     if (!token.empty()) {
       hello["tokenName"] = token_name;
@@ -379,7 +388,7 @@ namespace platf::ojd {
     if (!write_line(fd, hello) || !expect("Welcome")) {
       return refused("the endpoint refused Sunshine; grant it with `ojd access grant`");
     }
-    auto feed_request = envelope("FeedRequest");
+    auto feed_request = envelope("FeedRequest", version);
     feed_request["as"] = "SDLCompatible";
     if (!write_line(fd, feed_request) || !expect("FeedSession")) {
       return refused("the endpoint didn't publish the gamepad");
@@ -398,7 +407,7 @@ namespace platf::ojd {
       last_state.swap(pending);
     }
     if (last_state) {
-      open = write_all(fd, frame_line(*last_state));
+      open = write_all(fd, frame_line(*last_state, version));
     }
     while (open && !stopping) {
       const auto now = clock::now();
@@ -407,7 +416,7 @@ namespace platf::ojd {
         on_rumble(rumble_t {});
       }
       if (now - last_write >= keepalive_interval) {
-        open = write_line(fd, envelope("KeepAlive"));
+        open = write_line(fd, envelope("KeepAlive", version));
         last_write = now;
       }
 
@@ -430,7 +439,7 @@ namespace platf::ojd {
           state.swap(pending);
         }
         if (state && open) {
-          open = write_all(fd, frame_line(*state));
+          open = write_all(fd, frame_line(*state, version));
           last_write = clock::now();
           last_state = state;
         }

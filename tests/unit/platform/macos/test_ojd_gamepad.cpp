@@ -59,6 +59,7 @@ namespace {
     bool refuse_hello = false;  ///< Answer Hello with an E1002 Status and hang up.
     bool rumble_on_first_frame = false;  ///< Send a 50 ms rumble after the first Frame.
     int drop_first_connection_after = 0;  ///< Hang up the first connection after this many frames.
+    std::string api {platf::ojd::api_version};  ///< The only apiVersion it accepts, as OJD does.
 
     fake_endpoint_t() {
       std::filesystem::remove(path);
@@ -151,9 +152,13 @@ namespace {
 
     void converse(int client) {
       buffer.clear();
-      const std::string api {platf::ojd::api_version};
       send(client, {{"apiVersion", api}, {"kind", "Challenge"}, {"nonce", nonce}});
-      if (!receive(client)) {
+      const auto hello = receive(client);
+      if (!hello) {
+        return;
+      }
+      if (hello->value("apiVersion", "") != api) {
+        send(client, {{"apiVersion", api}, {"kind", "Status"}, {"status", "Failure"}, {"code", "E1009"}, {"message", "The apiVersion is not supported."}, {"details", {{"supportedAPIVersions", {api}}}}});
         return;
       }
       if (refuse_hello) {
@@ -328,6 +333,38 @@ TEST(OjdGamepad, FeedSendsKeepAliveWhileIdle) {
     return endpoint.of_kind("KeepAlive").size() >= 2;
   },
                          2s));
+}
+
+TEST(OjdGamepad, FeedSpeaksTheEndpointsApiVersion) {
+  fake_endpoint_t endpoint;
+  endpoint.api = "openjoystickdriver/v1alpha4";  // OJD 1.35.79: refuses v1alpha3, same messages otherwise.
+  endpoint.serve();
+  rumble_log_t rumble;
+  platf::ojd::feed_t feed {endpoint.path, "test-token", rumble.sink()};
+  ASSERT_TRUE(feed.start(3s));
+
+  platf::gamepad_state_t state {};
+  state.buttonFlags = platf::A;
+  feed.update(state);
+  ASSERT_TRUE(eventually([&]() {
+    return !endpoint.of_kind("Frame").empty() && !endpoint.of_kind("KeepAlive").empty();
+  }));
+  for (const auto &line : endpoint.lines()) {
+    EXPECT_EQ(line["apiVersion"], "openjoystickdriver/v1alpha4") << line.dump();
+  }
+}
+
+TEST(OjdGamepad, FeedKeepsItsOwnVersionForAForeignChallenge) {
+  fake_endpoint_t endpoint;
+  endpoint.api = "something-else/v1";  // Not OJD's schema family, so the client doesn't adopt it.
+  endpoint.serve();
+  rumble_log_t rumble;
+  platf::ojd::feed_t feed {endpoint.path, "", rumble.sink()};
+
+  EXPECT_FALSE(feed.start(3s));
+  const auto hello = endpoint.of_kind("Hello");
+  ASSERT_EQ(hello.size(), 1);
+  EXPECT_EQ(hello[0]["apiVersion"], platf::ojd::api_version);
 }
 
 TEST(OjdGamepad, FeedReportsARefusedHello) {

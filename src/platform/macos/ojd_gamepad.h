@@ -28,7 +28,13 @@
  * lines drive and that reports the game's rumble. Each Sunshine gamepad holds one connection.
  */
 namespace platf::ojd {
-  /// The endpoint schema version this client speaks; OJD bumps it when the schema changes.
+  /**
+   * @brief The endpoint schema version this client was written against.
+   *
+   * OJD accepts only its own version and bumps it even when the messages used here stay the same
+   * (v1alpha3 to v1alpha4 changed nothing but the string). A connection speaks the version the
+   * endpoint's `Challenge` names, so such a bump keeps working; this one is the fallback.
+   */
   inline constexpr std::string_view api_version = "openjoystickdriver/v1alpha3";
 
   /// The name of the endpoint token Sunshine presents (`ojd access grant --token sunshine`).
@@ -51,9 +57,10 @@ namespace platf::ojd {
    * @brief Encode a Moonlight gamepad state as one endpoint `Frame` line.
    *
    * @param state Gamepad state.
+   * @param version The `apiVersion` the connection speaks.
    * @return JSON frame followed by a newline. Every control is listed, since OJD treats an omitted one as neutral.
    */
-  std::string frame_line(const gamepad_state_t &state);
+  std::string frame_line(const gamepad_state_t &state, std::string_view version = api_version);
 
   /**
    * @brief Decode a `RumbleCommand` line from the endpoint.
