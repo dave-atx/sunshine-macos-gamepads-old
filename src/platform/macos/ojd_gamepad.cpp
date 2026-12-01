@@ -1,25 +1,22 @@
 /**
  * @file src/platform/macos/ojd_gamepad.cpp
- * @brief Definitions for virtual gamepads through OpenJoystickDriver's local endpoint.
+ * @brief Definitions for virtual gamepads through OpenJoystickDriver's `ojd virtual feed` command.
  */
 // standard includes
 #include <algorithm>
 #include <array>
 #include <cerrno>
-#include <climits>
 #include <cstring>
-#include <format>
 #include <memory>
 #include <tuple>
 #include <utility>
 
 // platform includes
-#include <CommonCrypto/CommonDigest.h>
-#include <CommonCrypto/CommonHMAC.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <sys/socket.h>
-#include <sys/un.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 // lib includes
@@ -29,14 +26,14 @@
 #include "ojd_gamepad.h"
 #include "src/config.h"
 #include "src/logging.h"
-#include "src/utility.h"
+
+extern char **environ;
 
 using namespace std::literals;
 
 namespace platf::ojd {
   namespace {
     using clock = std::chrono::steady_clock;
-    using json = nlohmann::json;
 
     /// Moonlight button bits and the OJD controls they press. Face buttons are positional.
     constexpr std::array<std::pair<std::uint32_t, std::string_view>, 13> button_names {{
@@ -63,40 +60,31 @@ namespace platf::ojd {
       {DPAD_RIGHT, "DpadRight"},
     }};
 
-    /// The endpoint closes a feed after 2 s without a line once its frames have played.
-    constexpr auto keepalive_interval = 500ms;
-    /// How long the handshake may take.
-    constexpr auto handshake_timeout = 3s;
-    /// Wait before reconnecting after the endpoint dropped the connection.
-    constexpr auto reconnect_delay = 1s;
+    /// How long a process that printed something may still exit and count as a failed start.
+    constexpr auto start_grace = 200ms;
+    /// How long a feed's process gets to exit after its input closes, before it is signalled.
+    constexpr auto exit_grace = 1s;
+    /// Wait before restarting a process that exited on its own.
+    constexpr auto restart_delay = 1s;
 
     double stick(std::int16_t value) {
       return value < 0 ? value / 32768.0 : value / 32767.0;
     }
 
-    json envelope(std::string_view kind, std::string_view version) {
-      return {{"apiVersion", version}, {"kind", kind}};
-    }
-
-    bool write_all(int fd, std::string_view data) {
+    void write_all(int fd, std::string_view data) {
       while (!data.empty()) {
         const auto written = ::write(fd, data.data(), data.size());
         if (written < 0 && errno == EINTR) {
           continue;
         }
         if (written <= 0) {
-          return false;
+          return;  // The process is gone; the read side notices.
         }
         data.remove_prefix(static_cast<std::size_t>(written));
       }
-      return true;
     }
 
-    bool write_line(int fd, const json &message) {
-      return write_all(fd, message.dump() + '\n');
-    }
-
-    /// Read what is available from `fd` into `buffer`; returns `false` at end of file or on error.
+    /// Read what is available from `fd` into `buffer`; returns `false` at end of file.
     bool read_some(int fd, std::string &buffer) {
       std::array<char, 4096> chunk {};
       const auto count = ::read(fd, chunk.data(), chunk.size());
@@ -107,53 +95,84 @@ namespace platf::ojd {
       return count > 0;
     }
 
-    /// Remove and return the first complete line in `buffer`.
-    std::optional<std::string> take_line(std::string &buffer) {
-      const auto end = buffer.find('\n');
-      if (end == std::string::npos) {
+    /// Remove and return each complete line in `buffer`.
+    std::vector<std::string> take_lines(std::string &buffer) {
+      std::vector<std::string> lines;
+      std::size_t start = 0;
+      for (auto end = buffer.find('\n'); end != std::string::npos; end = buffer.find('\n', start)) {
+        lines.emplace_back(buffer, start, end - start);
+        start = end + 1;
+      }
+      buffer.erase(0, start);
+      return lines;
+    }
+
+    struct child_t {
+      pid_t pid = -1;
+      int in = -1;  ///< Its stdin, written by us.
+      int out = -1;  ///< Its stdout: rumble lines.
+      int err = -1;  ///< Its stderr: the start message and errors.
+    };
+
+    std::optional<child_t> spawn(const std::vector<std::string> &command) {
+      std::array<int, 2> in {-1, -1};
+      std::array<int, 2> out {-1, -1};
+      std::array<int, 2> err {-1, -1};
+      const auto close_all = [&]() {
+        for (auto fd : {in[0], in[1], out[0], out[1], err[0], err[1]}) {
+          if (fd >= 0) {
+            ::close(fd);
+          }
+        }
+      };
+      if (::pipe(in.data()) != 0 || ::pipe(out.data()) != 0 || ::pipe(err.data()) != 0) {
+        close_all();
         return std::nullopt;
       }
-      std::string line {buffer, 0, end};
-      buffer.erase(0, end + 1);
-      return line;
+
+      posix_spawn_file_actions_t actions;
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_adddup2(&actions, in[0], STDIN_FILENO);
+      posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
+      posix_spawn_file_actions_adddup2(&actions, err[1], STDERR_FILENO);
+      posix_spawnattr_t attributes;
+      posix_spawnattr_init(&attributes);
+      // Only the three pipes reach the child, not Sunshine's sockets and files.
+      posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
+
+      std::vector<char *> argv;
+      for (const auto &argument : command) {
+        argv.push_back(const_cast<char *>(argument.c_str()));
+      }
+      argv.push_back(nullptr);
+
+      pid_t pid = -1;
+      const auto result = posix_spawn(&pid, argv[0], &actions, &attributes, argv.data(), environ);
+      posix_spawn_file_actions_destroy(&actions);
+      posix_spawnattr_destroy(&attributes);
+      ::close(in[0]);
+      ::close(out[1]);
+      ::close(err[1]);
+      if (result != 0) {
+        ::close(in[1]);
+        ::close(out[0]);
+        ::close(err[0]);
+        BOOST_LOG(error) << "Couldn't run "sv << command.front() << ": "sv << std::strerror(result);
+        return std::nullopt;
+      }
+
+      // A write to a process that already exited must not raise SIGPIPE in Sunshine.
+      ::fcntl(in[1], F_SETNOSIGPIPE, 1);
+      return child_t {pid, in[1], out[0], err[0]};
     }
 
-    /// Wait for the next line until `deadline`; empty on timeout or a closed connection.
-    std::optional<std::string> next_line(int fd, std::string &buffer, clock::time_point deadline) {
-      while (true) {
-        if (auto line = take_line(buffer)) {
-          return line;
-        }
-        const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - clock::now()).count();
-        pollfd poll_fd {fd, POLLIN, 0};
-        if (left <= 0 || ::poll(&poll_fd, 1, static_cast<int>(left)) <= 0 || !read_some(fd, buffer)) {
-          return std::nullopt;
+    std::optional<std::string> find_ojd() {
+      for (const auto *path : {"/usr/local/bin/ojd", "/Applications/OpenJoystickDriver.app/Contents/MacOS/OpenJoystickDriver"}) {
+        if (::access(path, X_OK) == 0) {
+          return path;
         }
       }
-    }
-
-    int connect_to(const std::string &path) {
-      sockaddr_un address {};
-      address.sun_family = AF_UNIX;
-      if (path.empty() || path.size() >= sizeof(address.sun_path)) {
-        errno = ENAMETOOLONG;
-        return -1;
-      }
-      std::ranges::copy(path, address.sun_path);
-      const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
-      if (fd < 0) {
-        return -1;
-      }
-      // A write after the endpoint hung up must not raise SIGPIPE in Sunshine.
-      const int on = 1;
-      ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
-      if (::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0) {
-        const auto error = errno;
-        ::close(fd);
-        errno = error;
-        return -1;
-      }
-      return fd;
+      return std::nullopt;
     }
 
     /// A Sunshine gamepad slot that OJD serves.
@@ -193,9 +212,9 @@ namespace platf::ojd {
     }
   }  // namespace
 
-  std::string frame_line(const gamepad_state_t &state, std::string_view version) {
+  std::string frame_line(const gamepad_state_t &state) {
     const auto pressed = [&state](const auto &names) {
-      auto list = json::array();
+      auto list = nlohmann::json::array();
       for (const auto &[bit, name] : names) {
         if ((state.buttonFlags & bit) != 0) {
           list.emplace_back(name);
@@ -204,27 +223,29 @@ namespace platf::ojd {
       return list;
     };
 
-    auto frame = envelope("Frame", version);
-    frame["buttons"] = pressed(button_names);
-    frame["dpad"] = pressed(dpad_names);
     // Moonlight sticks point Y up; OJD's run from -1 to 1 with Y down.
-    frame["axes"] = {
-      {"LeftStickX", stick(state.lsX)},
-      {"LeftStickY", -stick(state.lsY)},
-      {"RightStickX", stick(state.rsX)},
-      {"RightStickY", -stick(state.rsY)},
-      {"LeftTrigger", state.lt / 255.0},
-      {"RightTrigger", state.rt / 255.0},
+    const nlohmann::json frame {
+      {"buttons", pressed(button_names)},
+      {"dpad", pressed(dpad_names)},
+      {"axes",
+       {
+         {"LeftStickX", stick(state.lsX)},
+         {"LeftStickY", -stick(state.lsY)},
+         {"RightStickX", stick(state.rsX)},
+         {"RightStickY", -stick(state.rsY)},
+         {"LeftTrigger", state.lt / 255.0},
+         {"RightTrigger", state.rt / 255.0},
+       }},
     };
     return frame.dump() + '\n';
   }
 
   std::optional<rumble_t> parse_rumble(std::string_view line) {
-    const auto message = json::parse(line.begin(), line.end(), nullptr, false);
-    if (!message.is_object() || !message.contains("type") || !message["type"].is_string()) {
+    const auto json = nlohmann::json::parse(line.begin(), line.end(), nullptr, false);
+    if (!json.is_object() || !json.contains("type") || !json["type"].is_string()) {
       return std::nullopt;
     }
-    const auto &type = message["type"].get_ref<const std::string &>();
+    const auto &type = json["type"].get_ref<const std::string &>();
     if (type == "StopRumble") {
       return rumble_t {};
     }
@@ -232,44 +253,20 @@ namespace platf::ojd {
       return std::nullopt;
     }
 
-    const auto intensities = message.contains("intensities") && message["intensities"].is_object() ? message["intensities"] : json::object();
+    const auto intensities = json.contains("intensities") && json["intensities"].is_object() ? json["intensities"] : nlohmann::json::object();
     const auto motor = [&intensities](const char *key) -> std::uint16_t {
-      const auto value = intensities.value(key, json {});
+      const auto value = intensities.value(key, nlohmann::json {});
       return value.is_number() ? static_cast<std::uint16_t>(std::clamp(value.get<double>(), 0.0, 65535.0)) : 0;
     };
     rumble_t rumble {motor("lowFrequency"), motor("highFrequency"), motor("leftTrigger"), motor("rightTrigger"), std::nullopt};
-    if (const auto duration = message.value("durationMilliseconds", json {}); duration.is_number_integer()) {
+    if (const auto duration = json.value("durationMilliseconds", nlohmann::json {}); duration.is_number_integer()) {
       rumble.duration = std::chrono::milliseconds {std::max<std::int64_t>(duration.get<std::int64_t>(), 0)};
     }
     return rumble;
   }
 
-  std::string hello_proof(std::string_view token, std::string_view nonce) {
-    std::array<unsigned char, CC_SHA256_DIGEST_LENGTH> key {};
-    CC_SHA256(token.data(), static_cast<CC_LONG>(token.size()), key.data());
-    // The hello lines: a version marker, the nonce, then the page origin and WebSocket port, both empty on the socket.
-    const auto message = std::format("OpenJoystickDriver endpoint hello 1\n{}\n\n\n", nonce);
-    std::array<unsigned char, CC_SHA256_DIGEST_LENGTH> mac {};
-    CCHmac(kCCHmacAlgSHA256, key.data(), key.size(), message.data(), message.size(), mac.data());
-
-    std::string hex;
-    for (const auto byte : mac) {
-      hex += std::format("{:02x}", byte);
-    }
-    return hex;
-  }
-
-  std::string default_socket_path() {
-    std::array<char, PATH_MAX> folder {};
-    if (::confstr(_CS_DARWIN_USER_TEMP_DIR, folder.data(), folder.size()) == 0) {
-      return {};
-    }
-    return std::string {folder.data()} + "com.openjoystickdriver.endpoint.sock";
-  }
-
-  feed_t::feed_t(std::string socket_path, std::string token, rumble_fn on_rumble):
-      socket_path {std::move(socket_path)},
-      token {std::move(token)},
+  feed_t::feed_t(std::vector<std::string> command, rumble_fn on_rumble):
+      command {std::move(command)},
       on_rumble {std::move(on_rumble)} {
   }
 
@@ -312,125 +309,89 @@ namespace platf::ojd {
     std::ignore = ::write(wake[1], "x", 1);
   }
 
-  void feed_t::set_state(state_e new_state) {
-    std::scoped_lock lock {mutex};
-    state = new_state;
-    state_changed.notify_all();
-  }
-
   void feed_t::run() {
-    while (run_connection() && !stopping) {
-      BOOST_LOG(warning) << "OpenJoystickDriver dropped a gamepad connection; reconnecting"sv;
+    while (run_process() && !stopping) {
+      BOOST_LOG(warning) << "OpenJoystickDriver gamepad feed exited; restarting it"sv;
       pollfd fd {wake[0], POLLIN, 0};
-      if (::poll(&fd, 1, std::chrono::duration_cast<std::chrono::milliseconds>(reconnect_delay).count()) > 0 && stopping) {
+      if (::poll(&fd, 1, std::chrono::duration_cast<std::chrono::milliseconds>(restart_delay).count()) > 0 && stopping) {
         break;
       }
     }
   }
 
-  bool feed_t::run_connection() {
-    const bool first = [this]() {
+  bool feed_t::run_process() {
+    auto child = spawn(command);
+    if (!child) {
       std::scoped_lock lock {mutex};
-      return state == state_e::starting;
-    }();
-    // A refused first connection fails start(); later ones are retried, since the endpoint restarts with OJD.
-    const auto refused = [&](std::string_view reason) {
-      BOOST_LOG(error) << "OpenJoystickDriver gamepad didn't start: "sv << reason;
-      if (first) {
-        set_state(state_e::failed);
-      }
-      return !first;
-    };
-
-    const int fd = connect_to(socket_path);
-    if (fd < 0) {
-      return refused(std::format("can't connect to {} ({}); is `ojd access enable` on?", socket_path, std::strerror(errno)));
-    }
-    auto close_fd = util::fail_guard([fd]() {
-      ::close(fd);
-    });
-
-    std::string buffer;
-    const auto deadline = clock::now() + handshake_timeout;
-    // The next line, if it has the expected kind; anything else, such as a Status line, is logged.
-    const auto expect = [&](std::string_view kind) -> std::optional<json> {
-      const auto line = next_line(fd, buffer, deadline);
-      if (!line) {
-        return std::nullopt;
-      }
-      auto message = json::parse(*line, nullptr, false);
-      if (!message.is_object() || message.value("kind", ""s) != kind) {
-        BOOST_LOG(error) << "OpenJoystickDriver: "sv << *line;
-        return std::nullopt;
-      }
-      return message;
-    };
-
-    const auto challenge = expect("Challenge");
-    if (!challenge || !challenge->contains("nonce") || !(*challenge)["nonce"].is_string()) {
-      return refused("no Challenge from the endpoint");
-    }
-    // Speak the endpoint's version: it refuses any other (E1009), and its bumps rarely touch these messages. If one
-    // does, the endpoint answers with a Status line, which is logged.
-    std::string version {api_version};
-    if (const auto offered = challenge->value("apiVersion", ""s); offered.starts_with("openjoystickdriver/")) {
-      if (offered != api_version && first) {
-        BOOST_LOG(info) << "OpenJoystickDriver speaks "sv << offered << "; this client was written for "sv << api_version;
-      }
-      version = offered;
-    }
-    auto hello = envelope("Hello", version);
-    hello["scopes"] = {"Control"};
-    if (!token.empty()) {
-      hello["tokenName"] = token_name;
-      hello["proof"] = hello_proof(token, (*challenge)["nonce"].get<std::string>());
-    }
-    if (!write_line(fd, hello) || !expect("Welcome")) {
-      return refused("the endpoint refused Sunshine; grant it with `ojd access grant`");
-    }
-    auto feed_request = envelope("FeedRequest", version);
-    feed_request["as"] = "SDLCompatible";
-    if (!write_line(fd, feed_request) || !expect("FeedSession")) {
-      return refused("the endpoint didn't publish the gamepad");
-    }
-    if (first) {
-      set_state(state_e::running);
+      state = state_e::failed;
+      state_changed.notify_all();
+      return false;
     }
 
+    std::string out_buffer;
+    std::string err_buffer;
+    std::string last_error;
     std::optional<gamepad_state_t> last_state;
+    std::optional<clock::time_point> started_at;  ///< When the start message counts as success.
     std::optional<clock::time_point> rumble_ends;
-    auto last_write = clock::now();
-    bool open = true;
+    std::optional<clock::time_point> signal_at;
+    int signals_sent = 0;
+    bool out_open = true;
+    bool err_open = true;
+
+    std::optional<gamepad_state_t> carried;
     {
-      // A reconnection resumes from the state the last connection ended with.
       std::scoped_lock lock {mutex};
-      last_state.swap(pending);
+      carried.swap(pending);
     }
-    if (last_state) {
-      open = write_all(fd, frame_line(*last_state, version));
+    if (carried) {
+      write_all(child->in, frame_line(*carried));
+      last_state = carried;
     }
-    while (open && !stopping) {
+
+    while (out_open || err_open) {
       const auto now = clock::now();
+      if (stopping && child->in >= 0) {
+        // OJD removes the gamepad once its input ends and the queued frames have played.
+        ::close(child->in);
+        child->in = -1;
+        signal_at = now + exit_grace;
+      }
+      if (signal_at && now >= *signal_at) {
+        ::kill(child->pid, signals_sent++ == 0 ? SIGTERM : SIGKILL);
+        signal_at = now + exit_grace;
+      }
       if (rumble_ends && now >= *rumble_ends) {
         rumble_ends.reset();
         on_rumble(rumble_t {});
       }
-      if (now - last_write >= keepalive_interval) {
-        open = write_line(fd, envelope("KeepAlive", version));
-        last_write = now;
+      if (started_at && now >= *started_at) {
+        started_at.reset();
+        std::scoped_lock lock {mutex};
+        state = state_e::running;
+        state_changed.notify_all();
       }
 
-      const auto next = std::min(last_write + keepalive_interval, rumble_ends.value_or(clock::time_point::max()));
-      std::array<pollfd, 2> fds {{
-        {fd, POLLIN, 0},
+      auto next = clock::time_point::max();
+      for (const auto &deadline : {signal_at, rumble_ends, started_at}) {
+        if (deadline) {
+          next = std::min(next, *deadline);
+        }
+      }
+      const int timeout = next == clock::time_point::max() ?
+                            -1 :
+                            static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(std::max(next - now, clock::duration::zero())).count());
+
+      std::array<pollfd, 3> fds {{
+        {out_open ? child->out : -1, POLLIN, 0},
+        {err_open ? child->err : -1, POLLIN, 0},
         {wake[0], POLLIN, 0},
       }};
-      const auto timeout = std::chrono::ceil<std::chrono::milliseconds>(std::max(next - now, clock::duration::zero())).count();
-      if (::poll(fds.data(), fds.size(), static_cast<int>(timeout)) < 0 && errno != EINTR) {
+      if (::poll(fds.data(), fds.size(), timeout) < 0 && errno != EINTR) {
         break;
       }
 
-      if (fds[1].revents & POLLIN) {
+      if (fds[2].revents & POLLIN) {
         std::array<char, 64> drain {};
         while (::read(wake[0], drain.data(), drain.size()) > 0) {}
         std::optional<gamepad_state_t> state;
@@ -438,31 +399,55 @@ namespace platf::ojd {
           std::scoped_lock lock {mutex};
           state.swap(pending);
         }
-        if (state && open) {
-          open = write_all(fd, frame_line(*state, version));
-          last_write = clock::now();
+        if (state && child->in >= 0) {
+          write_all(child->in, frame_line(*state));
           last_state = state;
         }
       }
 
       if (fds[0].revents & (POLLIN | POLLHUP)) {
-        open = read_some(fd, buffer) && open;
-        while (const auto line = take_line(buffer)) {
-          if (const auto rumble = parse_rumble(*line)) {
+        out_open = read_some(child->out, out_buffer);
+        for (const auto &line : take_lines(out_buffer)) {
+          if (const auto rumble = parse_rumble(line)) {
             rumble_ends = rumble->duration ? std::optional {clock::now() + *rumble->duration} : std::nullopt;
             on_rumble(*rumble);
-          } else if (line->find("\"Status\"") != std::string::npos) {
-            BOOST_LOG(error) << "OpenJoystickDriver: "sv << *line;
+          }
+        }
+      }
+
+      if (fds[1].revents & (POLLIN | POLLHUP)) {
+        err_open = read_some(child->err, err_buffer);
+        for (auto &line : take_lines(err_buffer)) {
+          BOOST_LOG(info) << "OpenJoystickDriver: "sv << line;
+          last_error = std::move(line);
+          // The first message is the start notice, or an error just before the process exits.
+          std::scoped_lock lock {mutex};
+          if (state == state_e::starting && !started_at) {
+            started_at = clock::now() + start_grace;
           }
         }
       }
     }
 
+    if (child->in >= 0) {
+      ::close(child->in);
+    }
+    ::close(child->out);
+    ::close(child->err);
+    int status = 0;
+    while (::waitpid(child->pid, &status, 0) < 0 && errno == EINTR) {}
     if (rumble_ends) {
       on_rumble(rumble_t {});
     }
-    // The next connection picks up where this one stopped.
+
     std::scoped_lock lock {mutex};
+    if (state == state_e::starting) {
+      BOOST_LOG(error) << "OpenJoystickDriver gamepad didn't start"sv << (last_error.empty() ? ""s : ": "s + last_error);
+      state = state_e::failed;
+      state_changed.notify_all();
+      return false;
+    }
+    // The restarted process picks up where this one stopped.
     if (last_state && !pending) {
       pending = last_state;
     }
@@ -470,20 +455,28 @@ namespace platf::ojd {
   }
 
   bool available() {
-    return config::input.ojd_gamepads;
+    return config::input.ojd_gamepads && find_ojd().has_value();
   }
 
   int alloc_gamepad(const gamepad_id_t &id, feedback_queue_t feedback_queue) {
-    if (id.globalIndex < 0 || id.globalIndex >= MAX_GAMEPADS || !available()) {
+    if (id.globalIndex < 0 || id.globalIndex >= MAX_GAMEPADS || !config::input.ojd_gamepads) {
+      return -1;
+    }
+    const auto ojd = find_ojd();
+    if (!ojd) {
+      BOOST_LOG(warning) << "ojd_gamepads is enabled, but OpenJoystickDriver isn't installed"sv;
       return -1;
     }
 
     auto pad = std::make_shared<pad_t>();
     pad->client_index = id.clientRelativeIndex;
     pad->feedback = std::move(feedback_queue);
-    pad->feed = std::make_unique<feed_t>(default_socket_path(), config::input.ojd_token, [raw = pad.get()](const rumble_t &rumble) {
-      raw->forward(rumble);
-    });
+    pad->feed = std::make_unique<feed_t>(
+      std::vector<std::string> {*ojd, "virtual", "feed", "--as", "sdl-compatible"},
+      [raw = pad.get()](const rumble_t &rumble) {
+        raw->forward(rumble);
+      }
+    );
     // OJD gives a virtual controller 2 s to come up.
     if (!pad->feed->start(3s)) {
       return -1;

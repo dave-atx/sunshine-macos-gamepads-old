@@ -52,8 +52,7 @@ namespace config {
    * @brief Configuration keys whose values must be hidden in logs.
    */
   inline constexpr std::array redacted_config = {
-    "csrf_allowed_origins",
-    "ojd_token"  // Grants control of the OpenJoystickDriver virtual gamepads.
+    "csrf_allowed_origins"
   };
 
   /**
@@ -311,8 +310,7 @@ namespace config {
 
     std::string gamepad;  ///< Virtual controller profile selected by configuration.
     std::string gamepad_driver;  ///< Virtual gamepad backend policy on Windows and macOS.
-    bool ojd_gamepads;  ///< Publish macOS gamepads through OpenJoystickDriver's endpoint.
-    std::string ojd_token;  ///< OpenJoystickDriver endpoint token named "sunshine"; empty uses a signature grant.
+    bool ojd_gamepads;  ///< Publish macOS gamepads through OpenJoystickDriver's `ojd virtual feed`.
     bool ojd_rumble;  ///< Forward rumble from OpenJoystickDriver pads to the Moonlight client.
     bool ds4_back_as_touchpad_click;  ///< Map Back/Select to touchpad click for PlayStation-style gamepads.
     bool motion_as_ds4;  ///< Prefer PlayStation-style emulation for client gamepads with motion controls.

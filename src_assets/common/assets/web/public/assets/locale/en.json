@@ -497,9 +497,7 @@
     "wan_encryption_mode_2": "Required for all clients",
     "wan_encryption_mode_desc": "This determines when encryption will be used when streaming over the Internet. Encryption can reduce streaming performance, particularly on less powerful hosts and clients.",
     "ojd_gamepads": "Use OpenJoystickDriver for gamepads",
-    "ojd_gamepads_desc": "Publish virtual gamepads through OpenJoystickDriver, a separately signed macOS app that holds Apple's restricted virtual HID entitlement, instead of the licensed Virtual HID Broker. Turn on its endpoint with `ojd access enable`, then grant Sunshine with `ojd access grant /path/to/Sunshine.app --scope control`, or use a token below.",
-    "ojd_token": "OpenJoystickDriver token",
-    "ojd_token_desc": "Optional. Needed only when Sunshine is ad-hoc signed and can't be granted by its signature. Create it with `ojd access grant --token sunshine --scope control`.",
+    "ojd_gamepads_desc": "Publish virtual gamepads through OpenJoystickDriver, a separately signed macOS app that holds Apple's restricted virtual HID entitlement, instead of the licensed Virtual HID Broker. Sunshine runs its `ojd virtual feed` command for each gamepad, so nothing else needs to be set up.",
     "ojd_rumble": "Forward OpenJoystickDriver rumble",
     "ojd_rumble_desc": "Send rumble from games to the Moonlight client that owns the gamepad."
   },

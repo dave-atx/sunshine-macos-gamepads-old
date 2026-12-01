@@ -9,13 +9,15 @@ This builds on [srikanthamsa/sunshine-macos-gamepads](https://github.com/srikant
 where srikanthamsa did the original work: working out that OpenJoystickDriver's endpoint could stand in for an
 entitlement Sunshine can't hold, writing the first bridge to it, giving the app its own bundle identifier and stable
 signing, and checking that disabling SIP isn't a way around any of it. Thanks to them for all of it. This fork
-replaces their bridge with a smaller endpoint client, adds rumble, and carries a few ScreenCaptureKit changes
-described below.
+replaces their bridge with OJD's own `ojd virtual feed` command, adds rumble, and carries a few ScreenCaptureKit
+changes described below.
 
 > [!NOTE]
 > Pre-release, and there are no binary releases yet; build it from source. It's in daily use on one Mac (macOS 27.2,
-> Apple silicon) with OpenJoystickDriver 0.6.0-alpha.4 (build 1.33.61), streaming to an Apple TV and an iPad with a
-> Bluetooth Xbox controller.
+> Apple silicon) with OpenJoystickDriver 0.6.0-alpha.4, streaming to an Apple TV and an iPad with a Bluetooth Xbox
+> controller. Use OJD build 1.36.72 or later: earlier builds open a new service connection for every frame `ojd
+> virtual feed` sends, which adds about 11 ms of input latency
+> ([OpenJoystickDriver#81](https://github.com/OpenJoystickDriver/OpenJoystickDriver/issues/81)).
 
 ## Why a fork is needed
 
@@ -25,23 +27,24 @@ macOS: the paid [Virtual HID Broker](https://github.com/LizardByte/libvirtualhid
 nothing. If you'd rather pay for the broker, use stock Sunshine; it's the simpler route.
 
 [OpenJoystickDriver](https://github.com/OpenJoystickDriver/OpenJoystickDriver) (OJD) is a separately signed, notarized
-app that also holds the entitlement and offers a documented local endpoint: JSON lines over a Unix socket. This fork
-drives that endpoint, so Sunshine never creates a HID device itself.
+app that also holds the entitlement. Its `ojd virtual feed` command publishes a virtual gamepad and drives it from
+JSON lines on stdin. This fork runs that command, so Sunshine never creates a HID device itself.
 
 ```
 Moonlight client + controller
         │  controller packets
         ▼
-Sunshine ── one endpoint connection per pad ──▶ OpenJoystickDriver ──▶ virtual HID gamepad ──▶ the game
-        ◀──────────────── rumble ─────────────────┘
+Sunshine ── one `ojd virtual feed` per pad ──▶ OpenJoystickDriver ──▶ virtual HID gamepad ──▶ the game
+        ◀──────────────── rumble ────────────────┘
 ```
 
-Each Sunshine gamepad holds its own connection: `Challenge`, `Hello` with the token's proof, a `FeedRequest` for an
-SDL-compatible pad, then a `Frame` line for each state change and a `KeepAlive` when the pad is idle. The game's
-rumble comes back on the same connection and goes only to the client that owns the pad. If OJD restarts, the
-connection is re-established and resumes from the last state. If a pad doesn't start, Sunshine falls back to its
-usual libvirtualhid path. The code is in [`src/platform/macos/ojd_gamepad.cpp`](src/platform/macos/ojd_gamepad.cpp);
-from the write to the pad's HID value it adds about 0.7 ms (median).
+Each Sunshine gamepad runs its own `ojd virtual feed --as sdl-compatible` and writes a frame line to its stdin for
+each state change. The game's rumble comes back on its stdout and goes only to the client that owns the pad. OJD
+handles its own protocol, versioning and access control, so there's no token to set up, and a version bump in OJD
+doesn't need a Sunshine update. If the process exits mid-stream (OJD restarted, for example), Sunshine starts it
+again with the last state. If a pad doesn't start, Sunshine falls back to its usual libvirtualhid path. The code is in
+[`src/platform/macos/ojd_gamepad.cpp`](src/platform/macos/ojd_gamepad.cpp); from the write to the pad's HID value it
+adds about 1.3 ms (median, OJD 1.36.72).
 
 ## Setup
 
@@ -66,20 +69,7 @@ Then check that everything passes:
 ojd diagnose
 ```
 
-### 2. Enable the endpoint and create a token
-
-```sh
-ojd access enable
-ojd access grant --token sunshine --scope control
-```
-
-The token must be named `sunshine`, which is the name Sunshine presents. The grant prints the token once, so copy it.
-Treat it as a password: anything holding it can drive the virtual pads.
-
-OJD can also grant a signed app by its signature (`ojd access grant /path/to/Sunshine.app --scope control`), in
-which case `ojd_token` stays empty. I've only used the token.
-
-### 3. Configure Sunshine
+### 2. Configure Sunshine
 
 In the web UI (`https://localhost:47990`), go to **Configuration > Input > OpenJoystickDriver gamepads**, or add the
 settings to `~/.config/sunshine/sunshine.conf`:
@@ -87,15 +77,15 @@ settings to `~/.config/sunshine/sunshine.conf`:
 ```ini
 controller = enabled
 ojd_gamepads = enabled
-ojd_token = ojd_...
 ojd_rumble = enabled
 ```
 
-`ojd_gamepads` turns the OJD backend on; Sunshine finds the endpoint's socket in the per-user temporary folder.
+`ojd_gamepads` turns the OJD backend on; Sunshine runs `/usr/local/bin/ojd`, or the binary inside
+`/Applications/OpenJoystickDriver.app` if the command isn't installed.
 `ojd_rumble` sends the game's rumble back to the Moonlight client. With `ojd_gamepads` off, gamepads behave as they do
 upstream. Restart Sunshine after changing these.
 
-### 4. Grant Sunshine's permissions
+### 3. Grant Sunshine's permissions
 
 macOS keys each grant to the app's bundle identifier (`org.marquard.sunshine-gamepads`) and its signature, so a build
 with a different identifier or signing certificate needs every grant again. In System Settings > Privacy & Security:
@@ -108,10 +98,10 @@ with a different identifier or signing certificate needs every grant again. In S
 | Microphone | Capturing audio from an `audio_sink` device | First stream, and only with `audio_sink` set |
 | Automation (per app) | App commands that script other apps with `osascript`, e.g. System Events | The first time each command runs |
 
-Gamepads need no grant for Sunshine itself; the OJD token covers them. Do the first stream sitting at the Mac,
+Gamepads need no grant for Sunshine itself; OJD's own permissions cover them. Do the first stream sitting at the Mac,
 because the prompts appear on its screen.
 
-### 5. Pair and play
+### 4. Pair and play
 
 Pair the Moonlight client, start an app, and pick up the controller. Sunshine's log should show:
 
@@ -125,19 +115,19 @@ and `ojd status` lists the published pad while the stream runs.
 
 | Symptom | Cause and fix |
 |---|---|
-| Log shows `E1008` "Failed to create virtual HID device", then the gamepad falls back to libvirtualhid | OJD's driver extension isn't registered (`ojd diagnose` warns about `transport-extension-registration`). This happened after OJD was replaced with another build. Run `ojd transport-extension activate`, allow it under Login Items & Extensions > Driver Extensions, then restart the stream. |
+| Log shows `OpenJoystickDriver gamepad didn't start`, then the gamepad falls back to libvirtualhid | Check the `OpenJoystickDriver:` lines just above it. If `ojd diagnose` warns about `transport-extension-registration`, OJD's driver extension isn't registered (`ojd diagnose` warns about `transport-extension-registration`). This happened after OJD was replaced with another build. Run `ojd transport-extension activate`, allow it under Login Items & Extensions > Driver Extensions, then restart the stream. |
 | Controller does nothing, log shows `create libvirtualhid gamepad: macOS broker directory is missing` | That line is the fallback. The cause is the `OpenJoystickDriver` error just above it. |
 | Screen Recording shows as allowed, but the log says `No screen capture permission!` | The build is ad-hoc signed, so its signature changes with every rebuild and the grant no longer matches. Sign it (see [Signing](#signing)), or run `tccutil reset ScreenCapture` after each rebuild and grant it again. |
 | Mouse and keyboard from Moonlight do nothing | Device Control and Data Access (Accessibility) isn't granted to this build. |
-| Pads worked with an earlier OJD and stopped after an update | OJD changes its endpoint `apiVersion` between alphas. Sunshine speaks whichever version OJD announces, so a version-only change keeps working; a change to the messages needs a Sunshine update. Check the `OpenJoystickDriver` lines in the log. |
+| Controller works but feels laggy | OJD is older than build 1.36.72, where each frame costs about 11 ms (`ojd --version`). Update OJD. |
 
 ## Limits
 
 - **No motion, touchpad or battery.** OJD picks the virtual pad's profile (SDL-compatible), and Sunshine doesn't pass
   the client controller's extra capabilities on to it.
-- **Tested with one pad and one client at a time.** Sunshine opens one OJD connection per pad. srikanthamsa's earlier
+- **Tested with one pad and one client at a time.** Sunshine runs one `ojd virtual feed` per pad. srikanthamsa's earlier
   bridge was tested with four pads; this client hasn't been, and neither have several Moonlight clients at once.
-- **OJD is alpha software.** Its endpoint protocol may still change.
+- **OJD is alpha software.** The frame format of `ojd virtual feed` may still change.
 
 ## Other changes in this fork
 
@@ -180,9 +170,9 @@ open build/Sunshine.app
 
 The tray needs Qt, which this build doesn't use, so it's off. Set `-DBUILD_TESTS=ON` to build the test suite, then
 run `build/tests/test_sunshine --gtest_filter='-*AudioTest*'` (the audio tests wait on a microphone prompt). The
-OJD client's tests are in
+OJD bridge's tests are in
 [`tests/unit/platform/macos/test_ojd_gamepad.cpp`](tests/unit/platform/macos/test_ojd_gamepad.cpp) and run against
-a fake endpoint, so they don't need OJD installed.
+a shell stand-in for `ojd virtual feed`, so they don't need OJD installed.
 
 CI also builds against [a libdisplaydevice branch](https://github.com/dave-atx/libdisplaydevice) that keeps display
 ids stable on Apple silicon (LizardByte/libdisplaydevice#332), via
@@ -216,7 +206,7 @@ From srikanthamsa's testing: signing your own binary with the restricted entitle
 (`Killed: 9`) even with SIP disabled, because SIP and AMFI are separate. Getting past AMFI as well takes
 `amfi_get_out_of_my_way=1`, which on Apple silicon means dropping the boot policy to Permissive with `bputil`, a
 system-wide security downgrade. Re-signing OJD with your own certificate fails the same way, since the entitlement is
-tied to OJD's team. Going through OJD's endpoint leaves `csrutil status` at `enabled`.
+tied to OJD's team. Going through OJD leaves `csrutil status` at `enabled`.
 
 ## Credits
 
@@ -224,7 +214,7 @@ tied to OJD's team. Going through OJD's endpoint leaves `csrutil status` at `ena
   fork this one builds on.
 - [SunshineStream/Sunshine](https://github.com/SunshineStream/Sunshine): the host itself.
 - [OpenJoystickDriver/OpenJoystickDriver](https://github.com/OpenJoystickDriver/OpenJoystickDriver): the virtual
-  gamepad driver and its endpoint.
+  gamepad driver and its `ojd` command.
 - [moonlight-stream](https://github.com/moonlight-stream): the client and its protocol.
 
 Upstream's README is kept as [README.upstream.md](README.upstream.md), and the fork's changes are in
@@ -236,7 +226,7 @@ GPL-3.0-or-later, the same as Sunshine.
 
 OpenJoystickDriver has its own license,
 [PolyForm Noncommercial 1.0.0](https://github.com/OpenJoystickDriver/OpenJoystickDriver/blob/main/LICENSE). This fork
-talks to it over its local endpoint and doesn't include any of its code. Noncommercial use is covered; commercial use
+runs its `ojd` command and doesn't include any of its code. Noncommercial use is covered; commercial use
 needs a license from OJD's author.
 
 This fork isn't affiliated with or endorsed by the Sunshine project.

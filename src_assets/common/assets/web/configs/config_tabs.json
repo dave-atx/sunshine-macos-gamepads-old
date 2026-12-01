@@ -19,7 +19,6 @@
       "gamepad_driver": "",
       "gamepad": "auto",
       "ojd_gamepads": "disabled",
-      "ojd_token": "",
       "ojd_rumble": "disabled",
       "ds4_back_as_touchpad_click": "enabled",
       "motion_as_ds4": "enabled",

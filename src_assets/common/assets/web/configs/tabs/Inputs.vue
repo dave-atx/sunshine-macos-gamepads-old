@@ -144,11 +144,6 @@ watch(
                 v-model="config.ojd_gamepads"
                 default="false"
       ></Checkbox>
-      <div class="mb-3" v-if="config.ojd_gamepads === 'enabled'">
-        <label for="ojd_token" class="form-label">{{ $t('config.ojd_token') }}</label>
-        <input id="ojd_token" type="password" class="form-control" v-model="config.ojd_token" autocomplete="off" />
-        <div class="form-text">{{ $t('config.ojd_token_desc') }}</div>
-      </div>
       <Checkbox v-if="config.ojd_gamepads === 'enabled'"
                 class="mb-3"
                 id="ojd_rumble"
