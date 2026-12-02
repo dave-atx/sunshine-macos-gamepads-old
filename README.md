@@ -14,10 +14,11 @@ changes described below.
 
 > [!NOTE]
 > Pre-release, and there are no binary releases yet; build it from source. It's in daily use on one Mac (macOS 27.2,
-> Apple silicon) with OpenJoystickDriver 0.6.0-alpha.4, streaming to an Apple TV and an iPad with a Bluetooth Xbox
-> controller. Use OJD build 1.36.72 or later: earlier builds open a new service connection for every frame `ojd
-> virtual feed` sends, which adds about 11 ms of input latency
-> ([OpenJoystickDriver#81](https://github.com/OpenJoystickDriver/OpenJoystickDriver/issues/81)).
+> Apple silicon) with OpenJoystickDriver 0.6.1, streaming to an Apple TV and an iPad with a Bluetooth Xbox
+> controller. Use OJD 0.6.1 or later: 0.6.0 doesn't launch
+> ([OpenJoystickDriver#94](https://github.com/OpenJoystickDriver/OpenJoystickDriver/issues/94)), and the 0.6.0
+> pre-releases open a new service connection for every frame `ojd virtual feed` sends, which adds about 11 ms of input
+> latency ([OpenJoystickDriver#81](https://github.com/OpenJoystickDriver/OpenJoystickDriver/issues/81)).
 
 ## Why a fork is needed
 
@@ -44,7 +45,7 @@ handles its own protocol, versioning and access control, so there's no token to 
 doesn't need a Sunshine update. If the process exits mid-stream (OJD restarted, for example), Sunshine starts it
 again with the last state. If a pad doesn't start, Sunshine falls back to its usual libvirtualhid path. The code is in
 [`src/platform/macos/ojd_gamepad.cpp`](src/platform/macos/ojd_gamepad.cpp); from the write to the pad's HID value it
-adds about 1.3 ms (median, OJD 1.36.72).
+adds about 1.5 ms (median, OJD 0.6.1).
 
 ## Setup
 
@@ -120,7 +121,7 @@ and `ojd status` lists the published pad while the stream runs.
 | Screen Recording shows as allowed, but the log says `No screen capture permission!` | The build is ad-hoc signed, so its signature changes with every rebuild and the grant no longer matches. Sign it (see [Signing](#signing)), or run `tccutil reset ScreenCapture` after each rebuild and grant it again. |
 | Mouse and keyboard from Moonlight do nothing | Device Control and Data Access (Accessibility) isn't granted to this build. |
 | Stream audio crackles; the log shows `Lost N ms of audio: ...` | Sunshine's capture stalled for longer than its buffers hold. Heavy swapping is the usual cause (check `sysctl vm.swapusage`): quit memory-heavy apps or restart the Mac. Notification banners can stall the system audio tap too, so turn on Do Not Disturb while streaming. |
-| Controller works but feels laggy | OJD is older than build 1.36.72, where each frame costs about 11 ms (`ojd --version`). Update OJD. |
+| Controller works but feels laggy | OJD is older than 0.6.1 (`ojd --version`). The 0.6.0 pre-releases add about 11 ms to each frame. Update OJD. |
 
 ## Limits
 
@@ -128,7 +129,7 @@ and `ojd status` lists the published pad while the stream runs.
   the client controller's extra capabilities on to it.
 - **Tested with one pad and one client at a time.** Sunshine runs one `ojd virtual feed` per pad. srikanthamsa's earlier
   bridge was tested with four pads; this client hasn't been, and neither have several Moonlight clients at once.
-- **OJD is alpha software.** The frame format of `ojd virtual feed` may still change.
+- **OJD is still before 1.0.** The frame format of `ojd virtual feed` may still change.
 
 ## Other changes in this fork
 
@@ -140,7 +141,7 @@ and `ojd status` lists the published pad while the stream runs.
 - **System audio keeps up when the Mac is busy.** The system audio tap's ring buffer holds 200 ms instead of about
   40 ms, the tap gets 20 ms IO buffers instead of one 5 ms packet, and the queues from capture to encoder to sender
   hold 250 ms each. Before, a capture stall of more than about 40 ms dropped audio, heard as crackling. Audio that's
-  still lost is logged as a warning. All but the IO buffer size is upstream as
+  still lost is logged as a warning. All but the IO buffer size was merged upstream in
   [SunshineStream/Sunshine#6213](https://github.com/SunshineStream/Sunshine/pull/6213).
 - The app's bundle identifier is `org.marquard.sunshine-gamepads`, so its privacy grants are separate from an
   installed upstream Sunshine.

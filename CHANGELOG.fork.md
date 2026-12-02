@@ -11,7 +11,7 @@ First release. Virtual gamepads on a macOS host through
 srikanthamsa did the original work. Based on upstream Sunshine `master` as of 2026-11-28 (`738edb64`). Source only:
 there's no signed or notarized download yet, so build it as the README describes.
 
-Tested on macOS 27.2 (Apple silicon) with OJD 0.6.0-alpha.4, streaming Mass Effect Legendary
+Tested on macOS 27.2 (Apple silicon) with OJD 0.6.1, streaming Mass Effect Legendary
 Edition to an Apple TV and an iPad with a Bluetooth Xbox controller.
 
 ### Added
@@ -20,8 +20,8 @@ Edition to an Apple TV and an iPad with a Bluetooth Xbox controller.
   `ojd virtual feed --as sdl-compatible`, which publishes an SDL-compatible virtual HID gamepad that games see as a
   real controller. OJD handles its protocol, versioning and access control, so there's no token or socket to set up.
   Every frame lists every control, since OJD treats a missing one as released. Measured from Sunshine's write to the
-  pad's HID value, it adds about 1.3 ms (median) with OJD build 1.36.72; earlier builds add about 11 ms
-  (OpenJoystickDriver#81).
+  pad's HID value, it adds about 1.5 ms (median) with OJD 0.6.1; the 0.6.0 pre-releases add about 11 ms
+  (OpenJoystickDriver#81). Use OJD 0.6.1 or later, since 0.6.0 doesn't launch (OpenJoystickDriver#94).
 - **Rumble** with `ojd_rumble = enabled`. A game's rumble goes back only to the client that owns the pad, and a timed
   rumble is stopped when its duration runs out, as a physical controller would.
 - **Settings in the web UI** under Configuration > Input, with documentation in `docs/configuration.md`. The home
@@ -75,7 +75,7 @@ Edition to an Apple TV and an iPad with a Bluetooth Xbox controller.
 - No motion, touchpad or battery: OJD chooses the virtual pad's profile, and Sunshine doesn't pass the client
   controller's extra capabilities on.
 - Tested with one pad and one client at a time.
-- OJD is alpha software, and the frame format of `ojd virtual feed` may still change.
+- OJD is still before 1.0, and the frame format of `ojd virtual feed` may still change.
 - The tray is off in the documented build, because it needs Qt.
 
 ### Upstream compatibility
