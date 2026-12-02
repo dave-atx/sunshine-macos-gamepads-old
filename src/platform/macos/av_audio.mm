@@ -15,7 +15,6 @@
 // standard includes
 #include <algorithm>
 #include <atomic>
-#include <format>
 
 // local includes
 #include "coreaudio_helpers.h"
@@ -112,17 +111,6 @@ namespace platf {
 
   UInt32 tap_io_buffer_frames(UInt32 frameSize) {
     return std::max(frameSize, min_tap_io_buffer_frames);
-  }
-
-  std::optional<std::string> dropped_audio_report(std::uint64_t dropped_bytes, double bytes_per_ms, std::chrono::steady_clock::time_point now, std::chrono::steady_clock::time_point &last_report, std::uint64_t &pending_bytes, std::chrono::steady_clock::duration interval) {
-    pending_bytes += dropped_bytes;
-    if (pending_bytes == 0 || now - last_report < interval) {
-      return std::nullopt;
-    }
-    auto report = std::format("Audio capture fell behind and lost {:.0f} ms of audio (ring buffer full)", bytes_per_ms > 0 ? pending_bytes / bytes_per_ms : 0.0);
-    last_report = now;
-    pending_bytes = 0;
-    return report;
   }
 
   /**

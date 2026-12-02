@@ -56,7 +56,9 @@ Edition to an Apple TV and an iPad with a Bluetooth Xbox controller.
   the stream lost audio. The ring now holds 200 ms (no added latency: the capture thread drains it as audio
   arrives), and lost audio is logged as a warning, at most every 10 s. The tap's aggregate device also gets 20 ms IO
   buffers instead of one 5 ms packet: with 5 ms buffers its IOProc was often late and delivered only 90 - 98% of
-  real time. Heavy swapping on the host makes all of this much worse.
+  real time. The queues from capture to encoder to sender now hold 250 ms each, so the backlog a recovering
+  capture thread hands over no longer clears them, and audio they drop is logged too. Heavy swapping on the host
+  makes all of this much worse.
 
 ### Removed
 
