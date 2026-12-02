@@ -119,6 +119,7 @@ and `ojd status` lists the published pad while the stream runs.
 | Controller does nothing, log shows `create libvirtualhid gamepad: macOS broker directory is missing` | That line is the fallback. The cause is the `OpenJoystickDriver` error just above it. |
 | Screen Recording shows as allowed, but the log says `No screen capture permission!` | The build is ad-hoc signed, so its signature changes with every rebuild and the grant no longer matches. Sign it (see [Signing](#signing)), or run `tccutil reset ScreenCapture` after each rebuild and grant it again. |
 | Mouse and keyboard from Moonlight do nothing | Device Control and Data Access (Accessibility) isn't granted to this build. |
+| Stream audio crackles; the log shows `Lost N ms of audio: ...` | Sunshine's capture stalled for longer than its buffers hold. Heavy swapping is the usual cause (check `sysctl vm.swapusage`): quit memory-heavy apps or restart the Mac. Notification banners can stall the system audio tap too, so turn on Do Not Disturb while streaming. |
 | Controller works but feels laggy | OJD is older than build 1.36.72, where each frame costs about 11 ms (`ojd --version`). Update OJD. |
 
 ## Limits
@@ -134,7 +135,13 @@ and `ojd status` lists the published pad while the stream runs.
 - **`capture_apps`** (macOS): stream only the windows of the listed apps instead of the whole display, so the
   desktop, Dock, notifications and the lock screen stay out of the stream. See
   [docs/configuration.md](docs/configuration.md#capture_apps).
-- The purple screen-recording indicator is left out of the captured frames.
+- The purple screen-recording indicator is left out of the captured frames. The upstream version of this is
+  [SunshineStream/Sunshine#6160](https://github.com/SunshineStream/Sunshine/pull/6160).
+- **System audio keeps up when the Mac is busy.** The system audio tap's ring buffer holds 200 ms instead of about
+  40 ms, the tap gets 20 ms IO buffers instead of one 5 ms packet, and the queues from capture to encoder to sender
+  hold 250 ms each. Before, a capture stall of more than about 40 ms dropped audio, heard as crackling. Audio that's
+  still lost is logged as a warning. All but the IO buffer size is upstream as
+  [SunshineStream/Sunshine#6213](https://github.com/SunshineStream/Sunshine/pull/6213).
 - The app's bundle identifier is `org.marquard.sunshine-gamepads`, so its privacy grants are separate from an
   installed upstream Sunshine.
 - The version is `2026.11.0` instead of upstream's local `0.0.0`.
