@@ -51,6 +51,12 @@ Edition to an Apple TV and an iPad with a Bluetooth Xbox controller.
 - The d-pad did nothing and the sticks' Y axes were inverted (fixed in srikanthamsa's fork, carried over).
 - A pad whose `ojd virtual feed` exits mid-stream is restarted after 1 s and resumes from its last state; a resumed
   Moonlight session keeps its pads instead of losing them.
+- **Crackling audio from the macOS system audio tap.** The tap's ring buffer held about 40 ms, and a write into a
+  full ring silently lost the whole buffer, so whenever the capture thread fell behind (seen 120 - 650 ms under load)
+  the stream lost audio. The ring now holds 200 ms (no added latency: the capture thread drains it as audio
+  arrives), and lost audio is logged as a warning, at most every 10 s. The tap's aggregate device also gets 20 ms IO
+  buffers instead of one 5 ms packet: with 5 ms buffers its IOProc was often late and delivered only 90 - 98% of
+  real time. Heavy swapping on the host makes all of this much worse.
 
 ### Removed
 
